@@ -265,3 +265,200 @@
   const statusEl = $("#status");
 
   // ----- Build month cards -----
+  MONTHS.forEach((name, m) => {
+    const card = document.createElement("article");
+    card.style.setProperty("--tint", TINTS[m]);
+    card.innerHTML = `
+      <div class="sample"></div>
+      <div class="month-row">
+        <input class="month-title" type="text" aria-label="Title for ${name}" value="${name}">
+        <span class="count">0 / ${MIN}–${MAX}</span>
+      </div>
+      <span class="tag">recommended: ${MIN} to ${MAX} photos</span>
+      <p class="msg" aria-live="polite"></p>
+      <label class="add"><span>+ add photos</span><input type="file" accept="image/*" multiple></label>
+      <div class="thumbs"></div>
+      <p class="cover-hint">tap a photo to set the cover</p>`;
+    monthsEl.appendChild(card);
+
+    card.querySelector(".month-title").addEventListener("input", e => { state.months[m].title = e.target.value; });
+    card.querySelector("input[type=file]").addEventListener("change", e => {
+      addFiles(m, e.target.files);
+      e.target.value = "";
+    });
+  });
+
+  $("#intro").addEventListener("input", e => { state.intro = e.target.value; updateDuration(); invalidateVideo(); });
+
+  document.querySelectorAll("[data-theme-name]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.theme = btn.dataset.themeName;
+      document.querySelectorAll("[data-theme-name]").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+      invalidateVideo();
+    });
+  });
+
+  // ----- Photos -----
+  function setMsg(m, text) { monthsEl.children[m].querySelector(".msg").textContent = text; }
+
+  function addFiles(m, fileList) {
+    const month = state.months[m];
+    const room = MAX - month.photos.length;
+    const images = [...fileList].filter(f => f.type.startsWith("image/"));
+    if (!images.length) { setMsg(m, "choose image files (jpg, png, webp, heic)."); return; }
+    if (room <= 0) { setMsg(m, `this month is full at ${MAX}. remove one to add more.`); return; }
+    const accepted = images.slice(0, room);
+    accepted.forEach(file => month.photos.push({ file, url: URL.createObjectURL(file) }));
+    setMsg(m, images.length > room ? `added ${accepted.length}. the limit is ${MAX} a month.` : "");
+    invalidateVideo();
+    renderMonth(m);
+  }
+
+  function coverIndex(m) {
+    const mo = state.months[m], n = mo.photos.length;
+    return mo.cover != null && mo.cover < n ? mo.cover : Math.max(0, n - 1);
+  }
+
+  function setCover(m, i) {
+    state.months[m].cover = i;
+    invalidateVideo();
+    renderMonth(m);
+  }
+
+  function removePhoto(m, i) {
+    const mo = state.months[m];
+    const [removed] = mo.photos.splice(i, 1);
+    URL.revokeObjectURL(removed.url);
+    if (mo.cover != null) {
+      if (i < mo.cover) mo.cover--;
+      else if (i === mo.cover) mo.cover = null;
+    }
+    invalidateVideo();
+    renderMonth(m);
+  }
+
+  function renderMonth(m) {
+    const card = monthsEl.children[m];
+    const photos = state.months[m].photos;
+    const n = photos.length;
+
+    const sample = card.querySelector(".sample");
+    sample.innerHTML = "";
+    if (n) {
+      const img = document.createElement("img");
+      img.src = photos[coverIndex(m)].url; img.alt = "";
+      sample.appendChild(img);
+    } else {
+      sample.style.background = TINTS[m];
+    }
+    sample.style.background = n ? "" : TINTS[m];
+
+    const countEl = card.querySelector(".count");
+    countEl.textContent = `${n} / ${MIN}–${MAX}`;
+    countEl.classList.toggle("ok", n >= MIN && n <= MAX);
+    if (n > 0 && n < MIN) setMsg(m, `add ${MIN - n} more to reach ${MIN}.`);
+    else if (n === 0) setMsg(m, "");
+
+    const thumbs = card.querySelector(".thumbs");
+    thumbs.innerHTML = "";
+    photos.forEach((p, i) => {
+      const wrap = document.createElement("div");
+      wrap.className = "thumb" + (i === coverIndex(m) ? " is-cover" : "");
+      const img = document.createElement("img");
+      img.src = p.url; img.alt = "";
+      const del = document.createElement("button");
+      del.type = "button"; del.textContent = "×"; del.setAttribute("aria-label", "remove photo");
+      del.addEventListener("click", e => { e.stopPropagation(); removePhoto(m, i); });
+      wrap.append(img, del);
+      wrap.addEventListener("click", () => setCover(m, i));
+      thumbs.appendChild(wrap);
+    });
+    updateMakeButton();
+    updateDuration();
+  }
+
+  function shortMonths() {
+    return state.months.map((mo, i) => ({ i, n: mo.photos.length })).filter(x => x.n < MIN);
+  }
+
+  function updateMakeButton() {
+    const short = shortMonths();
+    makeBtn.disabled = short.length > 0;
+    if (short.length) {
+      const names = short.map(x => state.months[x.i].title || MONTHS[x.i]).join(", ");
+      statusEl.textContent = `still needs photos: ${names}.`;
+      statusEl.className = "status";
+    } else if (!state.videoBlob) {
+      statusEl.textContent = "all 12 months are ready. make your video.";
+      statusEl.className = "status calm";
+    }
+  }
+
+  // ----- Video state -----
+  function invalidateVideo() {
+    if (!state.videoBlob) return;
+    state.videoBlob = null;
+    URL.revokeObjectURL(state.videoUrl);
+    state.videoUrl = null;
+    preview.removeAttribute("src"); preview.load();
+    frameEl.dataset.state = "idle";
+    playBtn.disabled = true; saveBtn.disabled = true;
+    updateMakeButton();
+  }
+
+  // ----- Rendering -----
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  function loadImage(url) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = url;
+    });
+  }
+
+  function wrapLines(ctx, text, maxWidth) {
+    const lines = [];
+    text.split("\n").forEach(para => {
+      let line = "";
+      para.split(/\s+/).forEach(w => {
+        const test = line ? line + " " + w : w;
+        if (ctx.measureText(test).width > maxWidth && line) { lines.push(line); line = w; }
+        else line = test;
+      });
+      lines.push(line);
+    });
+    return lines;
+  }
+
+  function drawCover(ctx, img) {
+    const s = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+    const dw = img.naturalWidth * s, dh = img.naturalHeight * s;
+    ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  }
+
+  function drawIntro(ctx, theme) {
+    ctx.fillStyle = theme.bg; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = theme.text;
+    ctx.font = "italic 400 92px Georgia, 'Times New Roman', serif";
+    ctx.textAlign = "left"; ctx.textBaseline = "top";
+    const lines = wrapLines(ctx, state.intro.trim(), W - 160);
+    lines.forEach((l, i) => ctx.fillText(l, 80, 120 + i * 112));
+  }
+
+  function drawPhoto(ctx, img, label, theme) {
+    ctx.fillStyle = theme.bg; ctx.fillRect(0, 0, W, H);
+    drawCover(ctx, img);
+    if (label) {
+      ctx.font = "400 48px Helvetica, Arial, sans-serif";
+      const pad = 24, tw = ctx.measureText(label).width;
+      ctx.fillStyle = "rgba(0,0,0,0.5)";
+      ctx.fillRect(60, H - 150, tw + pad * 2, 84);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      ctx.fillText(label, 60 + pad, H - 108);
+    }
+  }
+
+  const lerp = (a, b, t) => a + (b - a) * t;
