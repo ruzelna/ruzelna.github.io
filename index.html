@@ -648,3 +648,172 @@
     let idx = 0;
     for (let m = 0; m < 12; m++) {
       photoStart[m] = frameList.length;
+      for (let j = 0; j < state.months[m].photos.length; j++, idx++) {
+        const count = Math.max(1, base + (idx < extra ? 1 : 0));
+        for (let c = 0; c < count; c++) frameList.push({ kind: 'photo', m, img: schedule[idx].img, label: schedule[idx].label });
+      }
+    }
+    for (let h = 0; h < holdFrames; h++) frameList.push({ kind: 'hold' });
+
+    // Each month's cover flies into its cell during the first photos of the next month.
+    const startF = [], endF = [];
+    for (let k = 0; k < 12; k++) {
+      startF[k] = k < 11 ? photoStart[k + 1] : photoFrames - settleFrames;
+      endF[k] = startF[k] + settleFrames;
+    }
+    const plan = { startF, endF, settleFrames };
+
+    // Audio: the default soundtrack, looped and faded out at the end.
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    await audioCtx.resume();
+    const dest = audioCtx.createMediaStreamDestination();
+    const gain = audioCtx.createGain();
+    gain.connect(dest);
+    gain.gain.setValueAtTime(1, audioCtx.currentTime + Math.max(0, state.duration - 1.5));
+    gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + state.duration);
+    let songSource = null;
+    try {
+      const buffer = await decodeSong(audioCtx);
+      songSource = audioCtx.createBufferSource();
+      songSource.buffer = buffer;
+      songSource.loop = true;
+      songSource.connect(gain);
+    } catch (e) { songSource = null; }
+
+    const videoTracks = canvas.captureStream(FPS).getVideoTracks();
+    const stream = new MediaStream([...videoTracks, ...dest.stream.getAudioTracks()]);
+    const mime = pickMimeType();
+    const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    const chunks = [];
+    recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    const stopped = new Promise(r => { recorder.onstop = r; });
+    recorder.start();
+    if (songSource) songSource.start(audioCtx.currentTime);
+
+    const total = frameList.length;
+    const caption = state.useText ? state.intro.trim() : "";
+    let next = performance.now();
+    for (let f = 0; f < total; f++) {
+      drawFrame(ctx, frameList[f], f, plan, theme, lastItems, caption);
+      statusEl.textContent = `making your video… ${Math.round((f / total) * 100)}%`;
+      next += FRAME_MS;
+      await sleep(Math.max(0, next - performance.now()));
+    }
+    recorder.stop();
+    if (songSource) songSource.stop();
+    await stopped;
+
+    state.videoBlob = new Blob(chunks, { type: mime || "video/webm" });
+    state.videoUrl = URL.createObjectURL(state.videoBlob);
+    preview.src = state.videoUrl;
+    frameEl.dataset.state = "ready";
+    playBtn.disabled = false; saveBtn.disabled = false; makeBtn.disabled = false;
+    statusEl.textContent = "your video is ready. play it to check, then save.";
+    statusEl.className = "status calm";
+    frameEl.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  // ----- Duration and text -----
+  function introActive() { return state.useText && state.intro.trim().length > 0; }
+  function introSeconds() { return 0; }
+
+  function updateDuration() {
+    const slider = $("#duration"), out = $("#dur-out"), per = $("#per-photo");
+    const n = state.months.reduce((s, mo) => s + mo.photos.length, 0);
+    const intro = introSeconds();
+    const min = n ? Math.ceil(intro + GRID_SECONDS + n / FPS) : 5;          // every photo needs at least one frame
+    const natural = n ? Math.min(MAX_SECONDS, Math.max(min, Math.round(intro + GRID_SECONDS + n / FPS))) : 5;
+    if (!state.durationTouched || state.duration == null) state.duration = natural;
+    state.duration = Math.min(MAX_SECONDS, Math.max(min, state.duration));
+    slider.min = min; slider.max = MAX_SECONDS; slider.value = state.duration;
+    slider.disabled = n === 0;
+    out.textContent = `${state.duration} s`;
+    per.textContent = n
+      ? `each photo shows for ${((state.duration - intro - GRID_SECONDS) / n).toFixed(2)} s, set automatically`
+      : "add photos and the timing is set for you";
+  }
+
+  $("#duration").addEventListener("input", e => {
+    state.duration = +e.target.value;
+    state.durationTouched = true;
+    updateDuration();
+    invalidateVideo();
+  });
+
+  $("#use-text").addEventListener("change", e => {
+    state.useText = e.target.checked;
+    $("#intro").disabled = !state.useText;
+    updateDuration();
+    invalidateVideo();
+  });
+
+  function updateSongUI() {
+    $("#song-name").textContent = state.songFile ? `your song: ${state.songFile.name}` : (DEFAULT_SONG_B64 ? "using the default song" : "no song yet. add your own below");
+    $("#song-reset").hidden = !state.songFile;
+  }
+
+  $("#song-file").addEventListener("change", e => {
+    const f = e.target.files[0];
+    if (f) {
+      if (f.type.startsWith("audio/") || /\.(mp3|m4a|wav|aac|ogg)$/i.test(f.name)) {
+        state.songFile = f;
+        updateSongUI();
+        invalidateVideo();
+      } else {
+        $("#song-name").textContent = "choose an audio file (mp3, m4a, wav).";
+      }
+    }
+    e.target.value = "";
+  });
+
+  $("#song-reset").addEventListener("click", () => {
+    state.songFile = null;
+    updateSongUI();
+    invalidateVideo();
+  });
+
+  // ----- Controls -----
+  makeBtn.addEventListener("click", makeVideo);
+  playBtn.addEventListener("click", () => { preview.currentTime = 0; preview.play().catch(() => {}); });
+  function saveMessage(code) {
+    if (code === "declined") return "save was cancelled. press save video to try again.";
+    if (code === "rate_limited") return "wait a moment, then try again.";
+    if (code === "host_unavailable") return "open the page in a browser or on a computer to save the video.";
+    if (code === "too_large") return "this video is too large to save here. try a shorter length.";
+    if (code === "unavailable" || code === "not_granted" || code === "capability_disabled" || code === "capability_removed") {
+      return "saving is not available in this view. open the page in a browser to save.";
+    }
+    return "could not save the video. try again.";
+  }
+
+  saveBtn.addEventListener("click", async () => {
+    if (!state.videoBlob) return;
+    statusEl.textContent = "preparing your video…";
+    statusEl.className = "status calm";
+    const ext = state.videoBlob.type.includes("mp4") ? "mp4" : "webm";
+    const filename = `ruu-zna-2026.${ext}`;
+    try {
+      const downloads = window.claude ? await window.claude.use("downloads") : null;
+      if (downloads) {
+        await downloads.save({ filename, data: state.videoBlob });
+      } else {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(state.videoBlob);
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      statusEl.textContent = `saved as ${filename}.`;
+    } catch (err) {
+      statusEl.textContent = saveMessage(err && err.code);
+    }
+    statusEl.className = "status calm";
+  });
+
+  updateMakeButton();
+  updateDuration();
+})();
+</script>
+</body>
+</html>
