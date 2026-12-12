@@ -520,3 +520,54 @@
 
   function containIn(img, box) {
     const s = Math.min(box.w / img.naturalWidth, box.h / img.naturalHeight);
+        const w = img.naturalWidth * s, h = img.naturalHeight * s;
+    return { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h };
+  }
+
+  function drawCaption(ctx, text, theme) {
+    if (!text) return;
+    ctx.fillStyle = theme.text;
+    ctx.font = "400 30px ui-monospace, Menlo, Consolas, monospace";
+    ctx.textAlign = "left"; ctx.textBaseline = "top";
+    wrapLines(ctx, text, CENTER_BOX.w).slice(0, 6).forEach((line, i) => ctx.fillText(line, CENTER_BOX.x, 110 + i * 42));
+  }
+
+  function drawLabel(ctx, k, title, theme, alpha) {
+    const r = cellRect(k);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = theme.text;
+    ctx.font = MONO;
+    ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+    ctx.fillText(title.toLowerCase(), r.x, r.y - 14);
+    ctx.globalAlpha = 1;
+  }
+
+  function drawCell(ctx, k, item, theme) {
+    if (!item) return;
+    const r = cellRect(k);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+    drawCoverIn(ctx, item.img, r);
+    ctx.restore();
+    drawLabel(ctx, k, item.title, theme, 1);
+  }
+
+  function drawCenterPhoto(ctx, img, label, theme) {
+    const r = containIn(img, CENTER_BOX);
+    ctx.drawImage(img, r.x, r.y, r.w, r.h);
+    if (label) {
+      ctx.font = "300 96px Helvetica, Arial, sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "#FFFFFF";
+      ctx.shadowColor = "rgba(0,0,0,0.35)"; ctx.shadowBlur = 24;
+      ctx.fillText(label.toLowerCase(), W / 2, r.y + r.h - 90);
+      ctx.shadowBlur = 0;
+    }
+  }
+
+  // One frame: landed cells, the current photo in the center, and any cover still flying in.
+  function drawFrame(ctx, fr, f, plan, theme, lastItems, caption) {
+    ctx.fillStyle = theme.bg;
+    ctx.fillRect(0, 0, W, H);
+    drawCaption(ctx, caption, theme);
+    for (let k = 0; k
