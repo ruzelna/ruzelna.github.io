@@ -122,3 +122,146 @@
   .chip[aria-pressed="true"] { background: #000; color: #fff; }
 
   .duration { margin-top: 28px; }
+    .duration .lbl { display: block; font-size: 14px; color: var(--mute); margin-bottom: 8px; }
+  .dur-row { display: flex; gap: 12px; align-items: center; }
+  .dur-row input[type=range] { flex: 1; accent-color: #000; }
+  .dur-out { font-size: 14px; min-width: 40px; text-align: right; }
+  .check { display: flex; gap: 8px; align-items: center; font-size: 14px; color: var(--mute); margin-bottom: 10px; cursor: pointer; }
+  .check input { accent-color: #000; }
+  .options textarea:disabled { opacity: .35; }
+  .song-add { display: inline-flex; align-items: center; gap: 10px; border: 1px solid #3A3A3A; background: #FFFFFF; padding: 10px 16px; font-size: 15px; cursor: pointer; }
+  .song-add:hover { background: #000000; color: #FFFFFF; border-color: #000000; }
+  .song-add .plus { font-size: 18px; line-height: 1; }
+  .song-add input { display: none; }
+  .song-msg { font-size: 13px; color: var(--mute); margin: 8px 0 0; }
+  #song-reset { font: inherit; font-size: 13px; background: none; border: 0; padding: 0; margin-top: 4px; text-decoration: underline; color: var(--ink); cursor: pointer; }
+  .thumb.is-cover { outline: 2px solid #000000; outline-offset: -2px; }
+  .thumb.is-cover::after { content: "cover"; position: absolute; left: 4px; bottom: 4px; background: #000000; color: #FFFFFF; font-size: 10px; padding: 1px 5px; }
+  .cover-hint { font-size: 12px; color: var(--mute); margin: 8px 0 0; }
+  footer { margin-top: 80px; border-top: 1px solid var(--line); padding: 22px 0 40px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; font-size: 14px; color: var(--mute); }
+  footer a { color: var(--tag-ink); text-decoration: underline; text-underline-offset: 3px; }
+
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header class="top">
+    <span class="wordmark">ruu.zna</span>
+    <span class="mute">photos into a vertical recap</span>
+    <span class="by">made by <a href="#">@ruu.zna</a></span>
+  </header>
+
+  <section class="hero">
+    <h1>Some moments are just too precious to forget, so let’s remember them and share what we love.</h1>
+  </section>
+
+  <div class="main">
+    <!-- Left: preview and actions -->
+    <aside class="stage">
+      <div class="frame" id="frame" data-state="idle">
+        <div class="idle">your recap will play here.<br>add photos to every month to begin.</div>
+        <video id="preview" playsinline></video>
+      </div>
+      <div class="duration">
+        <label class="lbl" for="duration">video length</label>
+        <div class="dur-row">
+          <input type="range" id="duration" min="5" max="60" step="1" value="5" disabled>
+          <span class="dur-out" id="dur-out">5 s</span>
+        </div>
+        <p class="specs" id="per-photo">add photos and the timing is set for you</p>
+      </div>
+      <div class="controls">
+        <button class="btn" id="make-btn" disabled>make video</button>
+        <button class="btn outline" id="play-btn" disabled>play</button>
+        <button class="btn outline" id="save-btn" disabled>save video</button>
+      </div>
+      <p class="status calm" id="status" aria-live="polite"></p>
+      <p class="specs">1080 × 1920 · saved as webm</p>
+    </aside>
+
+    <!-- Right: months and options -->
+    <section>
+      <p class="intro-note">Each month has its own set. Add at least 10 and at most 30 photos to each one. Your photos stay on your device.</p>
+
+      <div class="months" id="months"></div>
+
+      <div class="options">
+        <div>
+          <label class="check"><input type="checkbox" id="use-text" checked> include text on the video</label>
+          <textarea id="intro" placeholder="write your caption">Things worth keeping as Memories..</textarea>
+        </div>
+        <div>
+          <label class="song-add"><span class="plus">+</span><span>Add Your Song</span><input type="file" id="song-file" accept="audio/*"></label>
+          <p class="song-msg" id="song-name">no song yet. add your own below</p>
+          <button type="button" id="song-reset" hidden>use default song</button>
+        </div>
+        <div>
+          <span class="lbl" style="display:block;margin-bottom:8px;">background</span>
+          <div class="chips" role="group" aria-label="Video background">
+            <button class="chip" data-theme-name="white" aria-pressed="true">white</button>
+            <button class="chip" data-theme-name="bone" aria-pressed="false">bone</button>
+            <button class="chip" data-theme-name="brown" aria-pressed="false">brown</button>
+            <button class="chip" data-theme-name="gray" aria-pressed="false">gray</button>
+            <button class="chip" data-theme-name="black" aria-pressed="false">black</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer>
+    <span>made by <a href="#">@ruu.zna</a></span>
+    <span>your photos stay on your device. nothing is uploaded.</span>
+  </footer>
+</div>
+
+<script>
+(function () {
+  const MONTHS = ["january","february","march","april","may","june","july","august","september","october","november","december"];
+  // One bold, saturated sample color per month. Replaced by the first photo once one is added.
+  const TINTS = ["#3A3A3A","#3A3A3A","#3A3A3A","#3A3A3A","#3A3A3A","#3A3A3A","#3A3A3A","#3A3A3A","#3A3A3A","#3A3A3A","#3A3A3A","#3A3A3A"];
+  // Default soundtrack, extracted from the sample recap. Plays on every video.
+  const DEFAULT_SONG_B64 = "";
+  const MIN = 10, MAX = 30;
+  const FPS = 20;                  // 20 photos per second
+  const FRAME_MS = 1000 / FPS;     // each photo holds 0.05 s
+  const INTRO_SECONDS = 3;
+  const SETTLE_SECONDS = 0.4;      // each month's last photo settles into its cell
+  const END_HOLD = 1.5;            // final hold on the full 12-section grid
+  const GRID_SECONDS = END_HOLD;   // seconds the finished grid holds at the end
+  const GRID = { cols: 3, rows: 4, margin: 80, gap: 30, top: 380, rowH: 355, imgH: 285 };
+  const CENTER_BOX = { x: 80, y: 420, w: 920, h: 1200 };
+  const MONO = "400 26px ui-monospace, Menlo, Consolas, monospace";
+  const MAX_SECONDS = 60;
+  const W = 1080, H = 1920;        // 9:16 for Reels
+
+  const THEMES = {
+    white: { bg: "#FFFFFF", text: "#000000" },
+    bone:  { bg: "#F3EEE3", text: "#2b2722" },
+    brown: { bg: "#5C4433", text: "#F5EFE6" },
+    gray:  { bg: "#6B6B6B", text: "#FFFFFF" },
+    black: { bg: "#111111", text: "#F2F2F2" }
+  };
+
+  const state = {
+    intro: "Things worth keeping as Memories..",
+    theme: "white",
+    months: MONTHS.map(name => ({ title: name, photos: [], cover: null })),
+    videoUrl: null,
+    videoBlob: null,
+    duration: null,
+    durationTouched: false,
+    useText: true,
+    songFile: null
+  };
+
+  const $ = s => document.querySelector(s);
+  const monthsEl = $("#months");
+  const frameEl = $("#frame");
+  const preview = $("#preview");
+  const makeBtn = $("#make-btn"), playBtn = $("#play-btn"), saveBtn = $("#save-btn");
+  const statusEl = $("#status");
+
+  // ----- Build month cards -----
